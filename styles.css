@@ -38,7 +38,14 @@ button { -webkit-tap-highlight-color: transparent; }
 .appbar-in { max-width: 1280px; margin: 0 auto; padding: 14px 16px 12px; display: grid; gap: 12px; }
 .brand { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .brand h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -.03em; }
-.brand p { margin: 0; font-size: 12px; font-weight: 500; letter-spacing: .04em; color: var(--muted); white-space: nowrap; }
+.brand-side { display: flex; align-items: center; gap: 6px; }
+.refresh { width: 36px; height: 36px; margin: -6px -8px -6px 0; border: 0; border-radius: 50%; background: none; color: var(--muted); cursor: pointer; display: flex; align-items: center; justify-content: center; }
+.refresh:hover { color: var(--text); }
+.refresh:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.refresh.is-busy { color: var(--accent); }
+.refresh.is-busy svg { animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.brand p { margin: 0; font-size: 12px; font-weight: 600; letter-spacing: .04em; color: var(--text); white-space: nowrap; }
 #q {
   width: 100%; font: inherit; color: var(--text); background: var(--surface-2);
   border: 1px solid transparent; border-radius: 14px; padding: 10px 14px; min-height: 46px;
@@ -74,6 +81,17 @@ button { -webkit-tap-highlight-color: transparent; }
 .chip-n { color: var(--muted); margin-left: 4px; font-variant-numeric: tabular-nums; }
 .chip.is-on { background: var(--text); color: var(--bg); font-weight: 600; }
 .chip.is-on .chip-n { color: #5d5d68; }
+
+/* Happening now */
+.live-dot { display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 0 rgba(210, 255, 58, .6); animation: pulse 1.8s ease-out infinite; vertical-align: 1px; }
+@keyframes pulse { 70% { box-shadow: 0 0 0 7px rgba(210, 255, 58, 0); } 100% { box-shadow: 0 0 0 0 rgba(210, 255, 58, 0); } }
+.chip-now.is-on { background: var(--accent); color: var(--accent-ink); }
+.chip-now.is-on .chip-n { color: var(--accent-ink); opacity: .65; }
+.chip-now.is-on .live-dot { background: var(--accent-ink); box-shadow: none; animation: none; }
+.tag-now { color: var(--accent); display: inline-flex; align-items: center; }
+.tag-now .live-dot { margin-right: 6px; }
+.day.is-today:not(.is-on) { border-color: var(--accent); }
+.day.is-today:not(.is-on) .day-top { color: var(--accent); }
 
 /* Neighborhood: dropdown */
 .select-wrap { position: relative; }
@@ -223,6 +241,7 @@ button { -webkit-tap-highlight-color: transparent; }
 @media (min-width: 960px) {
   .appbar-in { grid-template-columns: auto minmax(0, 420px); justify-content: space-between; align-items: center; padding: 16px 32px; }
   .brand { flex-direction: column; align-items: flex-start; gap: 2px; }
+  .refresh { margin: -8px 0; }
   .layout { grid-template-columns: minmax(0, 1fr) minmax(380px, 44%); padding: 28px 32px; align-items: start; }
   .select-wrap { max-width: 360px; }
   .chips, .days { margin: 0; padding-left: 0; padding-right: 0; flex-wrap: wrap; overflow: visible; }
@@ -243,4 +262,5 @@ button { -webkit-tap-highlight-color: transparent; }
 
 @media (prefers-reduced-motion: reduce) {
   .map-col, .card { transition: none; }
+  .refresh.is-busy svg, .live-dot { animation: none; }
 }

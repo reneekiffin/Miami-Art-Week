@@ -162,6 +162,7 @@ function mapQuery(ev) {
 function matches(ev, f, picks) {
   if (f.section === '__free' && !ev.free) return false;
   if (f.section === '__picks' && !picks[ev.id]) return false;
+  if (f.section === '__now' && !isNow(ev, f.now)) return false;
   if (f.section && f.section.indexOf('__') !== 0 && ev.section !== f.section) return false;
   if (f.hood && ev.hood !== f.hood) return false;
   if (f.day && !ev.ranges.some(function (r) { return r[0] <= f.day && f.day <= r[1]; })) return false;
@@ -170,6 +171,106 @@ function matches(ev, f, picks) {
     if (!f.q.toLowerCase().split(/\s+/).every(function (w) { return hay.indexOf(w) > -1; })) return false;
   }
   return true;
+}
+
+/* ---------- "Happening now" ---------- */
+
+const DOW = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
+const TIME = '(noon|midnight|\\d{1,2}(?::\\d{2})?\\s*(?:a\\.?m\\.?|p\\.?m\\.?)?)';
+
+function clockParts(token) {
+  const t = String(token).toLowerCase().replace(/\./g, '').trim();
+  if (t === 'noon') return { min: 720, mer: 'pm' };
+  if (t === 'midnight') return { min: 0, mer: 'am', midnight: true };
+  const m = t.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/);
+  if (!m) return null;
+  const h = Number(m[1]), mm = Number(m[2] || 0);
+  if (h > 12 || mm > 59) return null;
+  return { h: h, mm: mm, mer: m[3] || '' };
+}
+
+function toMinutes(p, mer) {
+  if (p.min !== undefined) return p.min;
+  return ((p.h % 12) + (mer === 'pm' ? 12 : 0)) * 60 + p.mm;
+}
+
+/* Reads opening hours such as "6–9 PM", "Dec 1 4–7pm; Dec 2–5 11am–7pm",
+   "Tue–Sun 11 AM–5 PM" or "10pm" into time windows. Returns [] when the
+   hours are not stated clearly enough to trust. */
+function parseHours(schedule) {
+  const text = String(schedule || '');
+  const windows = [];
+  const re = new RegExp(TIME + '\\s*(?:[\\u2013\\u2014-]|\\bto\\b)\\s*' + TIME, 'gi');
+  let m, prevEnd = 0;
+  const qualify = function (w, from, to) {
+    const q = text.slice(from, to);
+    const dates = parseDates(q);
+    if (dates.length) w.dates = dates;
+    const dr = q.match(/\b(sun|mon|tue|wed|thu|fri|sat)[a-z]*\s*[–—-]\s*(sun|mon|tue|wed|thu|fri|sat)[a-z]*/i);
+    if (dr) {
+      const a = DOW[dr[1].toLowerCase()], b = DOW[dr[2].toLowerCase()];
+      w.dows = [];
+      for (let d = a; ; d = (d + 1) % 7) { w.dows.push(d); if (d === b) break; }
+    }
+    return w;
+  };
+  while ((m = re.exec(text))) {
+    const a = clockParts(m[1]), b = clockParts(m[2]);
+    if (!a || !b) continue;
+    if (!a.mer && !b.mer) continue;               /* "Dec 4–5" is a date range, not hours */
+    const endMer = b.mer || 'pm';
+    let end = toMinutes(b, endMer);
+    let start = toMinutes(a, a.mer || endMer);
+    if (!a.mer && a.min === undefined && start >= end && endMer === 'pm') start = toMinutes(a, 'am');
+    if (b.midnight || end <= start) end += 1440;  /* runs past midnight */
+    windows.push(qualify({ start: start, end: end }, prevEnd, m.index));
+    prevEnd = re.lastIndex;
+  }
+  if (!windows.length) {
+    const one = text.match(/\b(\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?))/i);
+    const p = one && clockParts(one[1]);
+    if (p) {
+      const start = toMinutes(p, p.mer);
+      windows.push(qualify({ start: start, end: start + 240, guessed: true }, 0, one.index));
+    }
+  }
+  return windows;
+}
+
+/* now = { ymd, dow, min, prevYmd, prevDow } in Miami time. */
+function isNow(ev, now) {
+  if (!now || !ev.ranges || !ev.ranges.length) return false;
+  const inRange = function (day) { return ev.ranges.some(function (r) { return r[0] <= day && day <= r[1]; }); };
+  const today = inRange(now.ymd), yesterday = inRange(now.prevYmd);
+  if (!today && !yesterday) return false;
+  if (!ev.hours) ev.hours = parseHours(ev.schedule);
+  const applies = function (w, ymdDay, dow) {
+    if (w.dates && !w.dates.some(function (r) { return r[0] <= ymdDay && ymdDay <= r[1]; })) return false;
+    if (w.dows && w.dows.indexOf(dow) === -1) return false;
+    return true;
+  };
+  return ev.hours.some(function (w) {
+    if (today && applies(w, now.ymd, now.dow) && w.start <= now.min && now.min < w.end) return true;
+    return w.end > 1440 && yesterday && applies(w, now.prevYmd, now.prevDow) && now.min < w.end - 1440;
+  });
+}
+
+/* The current date and time in Miami, whatever the visitor's own time zone. */
+function miamiNow(date) {
+  const d = date || new Date();
+  let parts = null;
+  try {
+    parts = {};
+    new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: 'numeric', day: 'numeric',
+      hour: 'numeric', minute: 'numeric', hourCycle: 'h23' }).formatToParts(d).forEach(function (p) { parts[p.type] = Number(p.value); });
+  } catch (e) { parts = null; }
+  if (!parts || !parts.year) parts = { year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate(), hour: d.getHours(), minute: d.getMinutes() };
+  const today = new Date(parts.year, parts.month - 1, parts.day);
+  const prev = new Date(parts.year, parts.month - 1, parts.day - 1);
+  return {
+    ymd: ymd(parts.year, parts.month - 1, parts.day), dow: today.getDay(), min: (parts.hour % 24) * 60 + parts.minute,
+    prevYmd: ymd(prev.getFullYear(), prev.getMonth(), prev.getDate()), prevDow: prev.getDay()
+  };
 }
 
 /* The days of the week itself: taken from the short events (a week or less). */
@@ -232,7 +333,7 @@ function loadTab(tab, index) {
     };
     script.onerror = function () { cleanup(); reject(new Error('network')); };
     script.src = 'https://docs.google.com/spreadsheets/d/' + CONFIG.sheetId + '/gviz/tq?headers=0&sheet=' +
-      encodeURIComponent(tab.name) + '&tqx=' + encodeURIComponent('out:json;responseHandler:' + cb);
+      encodeURIComponent(tab.name) + '&tqx=' + encodeURIComponent('out:json;responseHandler:' + cb) + '&_=' + Date.now();
     document.head.appendChild(script);
   });
 }
@@ -242,7 +343,7 @@ function loadEvents() {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { parseDates, parseTab, mergeTabs, matches, weekDays, gridFromGviz, hasPlace, mapQuery, looksFree, cleanHood, geocodeCandidates };
+  module.exports = { parseDates, parseTab, mergeTabs, matches, weekDays, gridFromGviz, hasPlace, mapQuery, looksFree, cleanHood, geocodeCandidates, parseHours, isNow, miamiNow };
 }
 
 /* ---------- Page ---------- */
@@ -284,7 +385,15 @@ if (typeof document !== 'undefined' && document.getElementById('list')) (functio
     const sections = [];
     ev.forEach(function (e) { if (sections.indexOf(e.section) === -1) sections.push(e.section); });
     const setSection = function (v) { return function () { f.section = v; render(); }; };
+    const live = ev.filter(function (e) { return isNow(e, f.now); }).length;
     secBox.appendChild(chip('All', !f.section, setSection(''), ev.length));
+    const nowChip = chip('Happening now', f.section === '__now', function () {
+      if (f.section === '__now') { f.section = ''; } else { f.section = '__now'; f.day = 0; }
+      render();
+    }, live);
+    nowChip.className += ' chip-now';
+    nowChip.insertAdjacentHTML('afterbegin', '<i class="live-dot" aria-hidden="true"></i>');
+    secBox.appendChild(nowChip);
     sections.forEach(function (s) {
       secBox.appendChild(chip(s, f.section === s, setSection(s), ev.filter(function (e) { return e.section === s; }).length));
     });
@@ -310,8 +419,12 @@ if (typeof document !== 'undefined' && document.getElementById('list')) (functio
     weekDays(ev).forEach(function (d) {
       const dt = toDate(d);
       const label = DAY_NAMES[dt.getDay()] + ' ' + MONTH_NAMES[dt.getMonth()] + ' ' + dt.getDate();
-      dayBox.appendChild(dayTile(DAY_NAMES[dt.getDay()], dt.getDate(), MONTH_NAMES[dt.getMonth()], f.day === d,
-        function () { f.day = f.day === d ? 0 : d; render(); }, label));
+      const isToday = d === f.now.ymd;
+      const tile = dayTile(isToday ? 'Today' : DAY_NAMES[dt.getDay()], dt.getDate(), MONTH_NAMES[dt.getMonth()], f.day === d,
+        function () { f.day = f.day === d ? 0 : d; if (f.day && f.section === '__now') f.section = ''; render(); },
+        (isToday ? 'Today, ' : '') + label);
+      if (isToday) tile.className += ' is-today';
+      dayBox.appendChild(tile);
     });
 
     dayBox.scrollLeft = keepDay;
@@ -352,6 +465,7 @@ if (typeof document !== 'undefined' && document.getElementById('list')) (functio
       '<div class="card-top">' +
         '<div class="card-tags">' +
           '<span class="tag">' + esc(ev.section) + '</span>' +
+          (isNow(ev, state.filter.now) ? '<span class="tag tag-now"><i class="live-dot" aria-hidden="true"></i>Now</span>' : '') +
           (ev.free ? '<span class="tag tag-free">Free</span>' : '') +
           (ev.starred ? '<span class="tag tag-star">\u2605 Favorite</span>' : '') +
         '</div>' +
@@ -375,6 +489,9 @@ if (typeof document !== 'undefined' && document.getElementById('list')) (functio
   }
 
   function render() {
+    state.filter.now = miamiNow();
+    const nd = toDate(state.filter.now.ymd);
+    $('today').textContent = 'Today: ' + DAY_NAMES[nd.getDay()] + ', ' + MONTH_NAMES[nd.getMonth()] + ' ' + nd.getDate();
     renderFilters();
     const list = $('list'), shown = visible();
     list.innerHTML = '';
@@ -385,7 +502,9 @@ if (typeof document !== 'undefined' && document.getElementById('list')) (functio
     $('empty').hidden = shown.length > 0;
     $('empty').textContent = state.filter.section === '__picks'
       ? 'No picks yet. Tap the heart on any event to save it here.'
-      : 'Nothing matches those filters. Try clearing one.';
+      : state.filter.section === '__now'
+        ? 'Nothing with listed hours is open right now. Check today\'s full list for events without set hours.'
+        : 'Nothing matches those filters. Try clearing one.';
 
     const route = $('route');
     const stops = shown.filter(hasPlace).slice(0, 10).map(mapQuery);
@@ -562,28 +681,66 @@ if (typeof document !== 'undefined' && document.getElementById('list')) (functio
     });
     $('map-close').addEventListener('click', function () { $('map-panel').classList.remove('is-open'); });
     $('clear').addEventListener('click', function () {
-      state.filter = { section: '', hood: '', day: 0, q: '' };
+      state.filter = { section: '', hood: '', day: 0, q: '', now: miamiNow() };
       $('q').value = '';
       render();
+    });
+  }
+
+  /* Pulls the latest sheet. Runs when the page opens, when the refresh button is
+     tapped, when the page is reopened after a while, and hourly if left open. */
+  let loadedAt = 0, busy = false;
+  const STALE_MS = 30 * 60 * 1000;
+
+  function loadSheet(first) {
+    if (busy) return;
+    busy = true;
+    $('refresh').classList.add('is-busy');
+    const coordsReady = fetch('coords.json', { cache: 'no-cache' })
+      .then(function (r) { return r.ok ? r.json() : {}; }).catch(function () { return {}; });
+    Promise.all([loadEvents(), coordsReady]).then(function (res) {
+      if (!res[0].length) throw new Error('empty');
+      state.events = res[0];
+      if (Object.keys(res[1] || {}).length) state.coords = res[1];
+      loadedAt = Date.now();
+      $('loading').hidden = true;
+      $('error').hidden = true;
+      $('controls').hidden = false;
+      initBigMap();
+      if (first) {
+        const todayYmd = miamiNow().ymd;
+        if (weekDays(state.events).indexOf(todayYmd) > -1) state.filter.day = todayYmd;
+      }
+      render();
+      if (first) {
+        const on = document.querySelector('.day.is-on');
+        const strip = $('days');
+        if (on && strip.scrollWidth > strip.clientWidth) strip.scrollLeft = Math.max(0, on.offsetLeft - 80);
+      }
+      const t = new Date(loadedAt);
+      let hr = t.getHours() % 12; if (hr === 0) hr = 12;
+      $('updated').textContent = 'Event list updated today at ' + hr + ':' + ('0' + t.getMinutes()).slice(-2) +
+        (t.getHours() < 12 ? ' AM' : ' PM') + '. It refreshes from the source list every time this page opens.';
+    }).catch(function () {
+      $('loading').hidden = true;
+      if (!state.events.length) $('error').hidden = false;
+      else $('updated').textContent = 'Could not refresh just now. Showing the last list that loaded.';
+    }).then(function () {
+      busy = false;
+      $('refresh').classList.remove('is-busy');
     });
   }
 
   function start() {
     wire();
     $('map').src = 'https://www.google.com/maps?q=' + encodeURIComponent(CONFIG.defaultMapQuery) + '&z=12&output=embed';
-    const coordsReady = fetch('coords.json').then(function (r) { return r.ok ? r.json() : {}; }).catch(function () { return {}; });
-    Promise.all([loadEvents(), coordsReady]).then(function (res) {
-      state.events = res[0];
-      state.coords = res[1] || {};
-      $('loading').hidden = true;
-      if (!state.events.length) throw new Error('empty');
-      $('controls').hidden = false;
-      initBigMap();
-      render();
-    }).catch(function () {
-      $('loading').hidden = true;
-      $('error').hidden = false;
+    $('refresh').addEventListener('click', function () { loadSheet(false); });
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden && loadedAt && Date.now() - loadedAt > STALE_MS) loadSheet(false);
     });
+    setInterval(function () { if (!document.hidden) loadSheet(false); }, 60 * 60 * 1000);
+    setInterval(function () { if (!document.hidden && state.events.length) render(); }, 5 * 60 * 1000);
+    loadSheet(true);
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();

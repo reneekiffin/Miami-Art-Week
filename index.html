@@ -22,7 +22,12 @@
   <div class="appbar-in">
     <div class="brand">
       <h1>Miami Art Week</h1>
-      <p>Nov 29 to Dec 6, 2026</p>
+      <div class="brand-side">
+        <p id="today">Nov 29 to Dec 6, 2026</p>
+        <button id="refresh" type="button" class="refresh" aria-label="Refresh events">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
     </div>
     <input id="q" type="search" placeholder="Search events or venues" aria-label="Search events" autocomplete="off">
   </div>
@@ -89,6 +94,7 @@
 </button>
 
 <footer class="foot">
+  <p id="updated" aria-live="polite"></p>
   <p>Event list curated by @ReginaGmiami. Details change often, so confirm times and tickets with each organizer before you go.</p>
   <p><a href="https://docs.google.com/spreadsheets/d/1-jsDKhBEISPl0HEYBs4Fc2fCG6cwjS1KALVcDbj1oLU/edit" target="_blank" rel="noopener">View the source list</a></p>
 </footer>
